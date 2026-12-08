@@ -12,7 +12,7 @@ This file is entirely yours — `bot.py` never reads or writes it. `FACTS.md`, t
 
 ## Part 3 — The failure-rate list
 
-[What did you notice at the very top of the username failure-rate ranking, and why is it suspicious?]
+EJeanneau51's 82% failure rate is suspicious because 8,630 of the account's 10,526 login attempts failed — about four times the 19.85% failure rate across all logins and well above the next-highest employee (57%) — and that combination of very high volume and mostly failed attempts could indicate someone repeatedly trying to guess the account's password rather than an employee occasionally mistyping it.
 
 **Post-termination logins:** [A sentence or two describing what you found.]
 
