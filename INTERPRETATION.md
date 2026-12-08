@@ -14,11 +14,11 @@ This file is entirely yours — `bot.py` never reads or writes it. `FACTS.md`, t
 
 EJeanneau51's 82% failure rate is suspicious because 8,630 of the account's 10,526 login attempts failed — about four times the 19.85% failure rate across all logins and well above the next-highest employee (57%) — and that combination of very high volume and mostly failed attempts could indicate someone repeatedly trying to guess the account's password rather than an employee occasionally mistyping it.
 
-**Post-termination logins:** [A sentence or two describing what you found.]
+**Post-termination logins:** There are 4,595 login attempts (3,413 successful, 1,182 failed) by 5 employees on dates at least one day after their EndDate. Four of them have EndDates in September–November 2022, while KMathwen54's EndDate is in 2013 but the account has logins throughout the May–November 2022 data.
 
-**Inactive accounts (30+ days, not terminated):** [A sentence or two describing what you found.]
+**Inactive accounts (30+ days, not terminated):** Of the 466 employees with no EndDate who have at least one login, 2 had not logged in for 30 or more days as of December 1, 2022: AFilon70 (107 days) and EJeanneau51 (45 days).
 
-**Non-employee logins:** [A sentence or two describing what you found.]
+**Non-employee logins:** 1,277 login attempts use a username that is not in the employee file, all of them under the username Admin; none succeeded and all 1,277 failed. The failures came from 42 countries, none of them the United States, led by China (220), Canada (168), Germany (159), and the United Kingdom (96).
 
 ## Part 4 — Who deleted the records
 
