@@ -231,6 +231,120 @@ def part3_failure_rates(logins, employees, top_n=15):
     return "\n".join(lines)
 
 
+INACTIVE_AS_OF = pd.Timestamp("2022-12-01")
+INACTIVE_DAYS = 30
+
+
+def part3_post_termination_logins(logins, employees):
+    """Part 3: every login dated at least one day after the employee's EndDate."""
+    # Inner join: only usernames with an employee record have an EndDate.
+    merged = logins.merge(employees, on="UserName", how="inner", validate="m:1")
+    # A null EndDate (still employed) makes this comparison False, so it is never flagged.
+    days_after_end = (merged["Date"] - merged["EndDate"]).dt.days
+    post = merged[days_after_end >= 1].copy()
+    post["EmployeeName"] = post["FirstName"] + " " + post["LastName"]
+
+    result = post.sort_values("LogEntry")[["LogEntry", "EmployeeName", "EndDate", "Date", "LoginSuccess"]]
+    result = result.rename(columns={"Date": "LoginDate"})
+    out_path = ROOT / "post_termination_logins.csv"
+    result.to_csv(out_path, index=False, date_format="%Y-%m-%d")
+
+    outcome = result["LoginSuccess"].value_counts()
+    per_user = (
+        post.groupby("UserName")
+        .agg(EndDate=("EndDate", "first"), FirstLoginAfterEnd=("Date", "min"),
+             LastLoginAfterEnd=("Date", "max"), Attempts=("Date", "size"),
+             Successful=("LoginSuccess", lambda s: int((s == "Success").sum())))
+        .sort_index()
+    )
+
+    lines = [
+        "### Post-termination logins",
+        "",
+        f"- **Rows in `{out_path.name}`:** {len(result):,} login attempts dated 1+ day after the employee's"
+        f" EndDate, by {len(per_user):,} employees",
+        f"- **Successful:** {int(outcome.get('Success', 0)):,} · **Failed:** {int(outcome.get('Failure', 0)):,}",
+        "- Employees with a blank EndDate (still employed) are never flagged.",
+        "",
+        "| UserName | EndDate | First login after EndDate | Last login after EndDate | Attempts | Successful |",
+        "|---|---|---|---|---:|---:|",
+    ]
+    for user, r in per_user.iterrows():
+        lines.append(
+            f"| {user} | {r['EndDate']:%Y-%m-%d} | {r['FirstLoginAfterEnd']:%Y-%m-%d}"
+            f" | {r['LastLoginAfterEnd']:%Y-%m-%d} | {r['Attempts']:,} | {r['Successful']:,} |"
+        )
+    lines.append("")
+    return "\n".join(lines)
+
+
+def part3_inactive_accounts(logins, employees):
+    """Part 3: non-terminated employees with no successful login for 30+ days as of 2022-12-01."""
+    # Not terminated = blank EndDate, or an EndDate on/after the as-of date.
+    active = employees[employees["EndDate"].isna() | (employees["EndDate"] >= INACTIVE_AS_OF)]
+    active_with_attempts = logins.loc[logins["UserName"].isin(active["UserName"]), "UserName"].unique()
+
+    # "Logged in" = a successful attempt.
+    last_login = (
+        logins[(logins["LoginSuccess"] == "Success") & logins["UserName"].isin(active_with_attempts)]
+        .groupby("UserName")["Date"].max()
+        .rename("LastLoginDate")
+        .reset_index()
+    )
+    # Employees with attempts but no success have no LastLoginDate (null); reported separately.
+    never_succeeded = sorted(set(active_with_attempts) - set(last_login["UserName"]))
+
+    last_login["TimeToLogin"] = (INACTIVE_AS_OF - last_login["LastLoginDate"]).dt.days
+    result = last_login[last_login["TimeToLogin"] >= INACTIVE_DAYS].sort_values(
+        ["TimeToLogin", "UserName"], ascending=[False, True]
+    )[["UserName", "LastLoginDate", "TimeToLogin"]]
+    out_path = ROOT / "inactive_accounts.csv"
+    result.to_csv(out_path, index=False, date_format="%Y-%m-%d")
+
+    lines = [
+        "### Inactive accounts",
+        "",
+        f"- **Population:** {len(active_with_attempts):,} non-terminated employees (blank EndDate) with at"
+        " least one login attempt",
+        f"- **Rows in `{out_path.name}`:** {len(result):,} with no successful login for {INACTIVE_DAYS}+ days"
+        f" as of {INACTIVE_AS_OF:%Y-%m-%d} (TimeToLogin = days from LastLoginDate to {INACTIVE_AS_OF:%Y-%m-%d})",
+        f"- Employees with attempts but no successful login (no LastLoginDate, left null): {len(never_succeeded):,}",
+        "",
+        "| UserName | LastLoginDate | TimeToLogin (days) |",
+        "|---|---|---:|",
+    ]
+    for _, r in result.iterrows():
+        lines.append(f"| {r['UserName']} | {r['LastLoginDate']:%Y-%m-%d} | {r['TimeToLogin']:,} |")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def part3_non_employee_logins(logins, employees):
+    """Part 3: login attempts whose UserName is not in the employee file (anti-join)."""
+    non_emp = logins[~logins["UserName"].isin(employees["UserName"])]
+    outcome = non_emp["LoginSuccess"].value_counts()
+    failures = non_emp[non_emp["LoginSuccess"] == "Failure"]
+    by_country = (
+        failures.groupby("Country").size().rename("Failures").reset_index()
+        .sort_values(["Failures", "Country"], ascending=[False, True])
+    )
+    usernames = ", ".join(sorted(non_emp["UserName"].unique())) or "none"
+
+    lines = [
+        "### Non-employee logins",
+        "",
+        f"- **Attempts with a username not in `employee_data.csv`:** {len(non_emp):,} (username(s): {usernames})",
+        f"- **Successful:** {int(outcome.get('Success', 0)):,} · **Failed:** {int(outcome.get('Failure', 0)):,}",
+        f"- **Failures by country** ({len(by_country):,} countries):",
+        "",
+        "| Country | Failures |",
+        "|---|---:|",
+    ]
+    lines += [f"| {r['Country']} | {r['Failures']:,} |" for _, r in by_country.iterrows()]
+    lines.append("")
+    return "\n".join(lines)
+
+
 def main():
     logins, employees = load_data()
     sections = [
@@ -243,6 +357,9 @@ def main():
         part2_login_overview(logins, employees),
         part3_employee_logins(logins, employees),
         part3_failure_rates(logins, employees),
+        part3_post_termination_logins(logins, employees),
+        part3_inactive_accounts(logins, employees),
+        part3_non_employee_logins(logins, employees),
     ]
     FACTS_FILE.write_text("\n".join(sections))
 
