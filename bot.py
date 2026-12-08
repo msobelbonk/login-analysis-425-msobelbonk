@@ -345,6 +345,56 @@ def part3_non_employee_logins(logins, employees):
     return "\n".join(lines)
 
 
+def part4_missing_log_entries(logins):
+    """Part 4: LogEntry numbers missing between the first and last entry, plus who was active on gap dates."""
+    ordered = logins.sort_values("LogEntry").reset_index(drop=True)
+    first, last = int(ordered["LogEntry"].min()), int(ordered["LogEntry"].max())
+    present = set(ordered["LogEntry"])
+    missing = [n for n in range(first, last + 1) if n not in present]
+    out_path = ROOT / "missing_log_entries.csv"
+    pd.DataFrame({"LogEntry": missing}).to_csv(out_path, index=False)
+
+    # Each gap sits between two consecutive rows; date it by the row just after the gap.
+    step = ordered["LogEntry"].diff()
+    after_gap = ordered[step > 1].assign(Missing=(step[step > 1] - 1).astype(int))
+    gap_sizes = after_gap["Missing"].value_counts().sort_index()
+    by_date = after_gap.groupby(after_gap["Date"].dt.strftime("%Y-%m-%d")).agg(
+        Gaps=("Missing", "size"), Missing=("Missing", "sum")
+    )
+    gap_dates = list(by_date.index)
+
+    # Raw material for the judgment question: who logged in on every gap date.
+    on_gap_dates = logins[logins["Date"].dt.strftime("%Y-%m-%d").isin(gap_dates)]
+    coverage = on_gap_dates.groupby("UserName")["Date"].nunique()
+    on_all = sorted(coverage[coverage == len(gap_dates)].index)
+    on_all_but_one = int((coverage == len(gap_dates) - 1).sum())
+
+    lines = [
+        "## Part 4 — Missing log entries",
+        "",
+        f"- **LogEntry range:** {first:,} to {last:,} ({len(ordered):,} rows present)",
+        f"- **Missing LogEntry numbers:** **{len(missing):,}** across {len(after_gap):,} gaps"
+        f" (full list in `{out_path.name}`)",
+        "  - Gap sizes: " + ", ".join(f"{n:,} gap(s) of {size}" for size, n in gap_sizes.items()),
+        "- Only gaps between the first and last entry can be detected; deletions before or after that"
+        " range would not show up.",
+        f"- **Dates with gaps:** {len(gap_dates)} (dated by the first row after each gap)",
+        "",
+        "| Date | Day | Gaps | Missing entries |",
+        "|---|---|---:|---:|",
+    ]
+    for d, r in by_date.iterrows():
+        lines.append(f"| {d} | {pd.Timestamp(d):%A} | {r['Gaps']:,} | {r['Missing']:,} |")
+    lines += [
+        "",
+        f"- **Usernames with a login attempt on all {len(gap_dates)} gap dates:**"
+        f" {', '.join(on_all) if on_all else 'none'}",
+        f"- Usernames active on {len(gap_dates) - 1} of the {len(gap_dates)} gap dates: {on_all_but_one:,}",
+        "",
+    ]
+    return "\n".join(lines)
+
+
 def main():
     logins, employees = load_data()
     sections = [
@@ -360,6 +410,7 @@ def main():
         part3_post_termination_logins(logins, employees),
         part3_inactive_accounts(logins, employees),
         part3_non_employee_logins(logins, employees),
+        part4_missing_log_entries(logins),
     ]
     FACTS_FILE.write_text("\n".join(sections))
 
