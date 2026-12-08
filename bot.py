@@ -395,6 +395,128 @@ def part4_missing_log_entries(logins):
     return "\n".join(lines)
 
 
+HOLIDAYS = {
+    "Memorial Day": "2022-05-30",
+    "Independence Day": "2022-07-04",
+    "Labor Day": "2022-09-05",
+    "Thanksgiving": "2022-11-24",
+}
+
+
+def part5_holidays(logins):
+    """Part 5: logins on company holidays vs. same-weekday and Sunday baselines; CSV + chart."""
+    holiday_dates = pd.to_datetime(list(HOLIDAYS.values()))
+
+    # One row per calendar date in the log's range. A date with no log rows truly had
+    # 0 attempts (none occur in this data, but the reindex makes that explicit).
+    calendar = pd.date_range(logins["Date"].min(), logins["Date"].max(), freq="D")
+    daily = logins.groupby("Date").size().reindex(calendar, fill_value=0).rename("Attempts").to_frame()
+    daily["DayOfWeek"] = daily.index.day_name()
+    baseline_days = daily[~daily.index.isin(holiday_dates)]  # holidays excluded from baselines
+    weekday_avg = baseline_days.groupby("DayOfWeek")["Attempts"].mean()
+    sunday_avg = weekday_avg["Sunday"]
+
+    rows = []
+    for name, date_str in HOLIDAYS.items():
+        d = pd.Timestamp(date_str)
+        day = logins[logins["Date"] == d]
+        dow = d.day_name()
+        same_avg = weekday_avg[dow]
+        rows.append({
+            "Holiday": name,
+            "Date": date_str,
+            "DayOfWeek": dow,
+            "LoginAttempts": len(day),
+            "Successful": int((day["LoginSuccess"] == "Success").sum()),
+            "Failed": int((day["LoginSuccess"] == "Failure").sum()),
+            "UniqueUsers": day["UserName"].nunique(),
+            "AttemptsFromUS": int((day["Country"] == "United States").sum()),
+            "AttemptsOutsideUS": int((day["Country"] != "United States").sum()),
+            "SameWeekdayAvg": round(same_avg, 2),
+            "PctOfSameWeekdayAvg": round(len(day) / same_avg * 100, 2),
+            "SundayAvg": round(sunday_avg, 2),
+        })
+    summary = pd.DataFrame(rows)
+    out_path = ROOT / "holiday_summary.csv"
+    summary.to_csv(out_path, index=False)
+
+    # Largest outside-US source on any holiday (data-driven, no country hard-coded).
+    foreign = logins[logins["Date"].isin(holiday_dates) & (logins["Country"] != "United States")]
+
+    # Chart: one group per holiday; actual (stacked US / outside US) vs. two baselines.
+    US_COLOR, FOREIGN_COLOR, WEEKDAY_COLOR, SUNDAY_COLOR = "#4C72B0", "#C0392B", "#B8C2CC", "#6C7A89"
+    x = range(len(summary))
+    w = 0.26
+    fig, ax = plt.subplots(figsize=(10, 5.5))
+    ax.bar([i - w for i in x], summary["AttemptsFromUS"], w, color=US_COLOR, label="Actual — from US")
+    ax.bar([i - w for i in x], summary["AttemptsOutsideUS"], w, bottom=summary["AttemptsFromUS"],
+           color=FOREIGN_COLOR, label="Actual — from outside US")
+    ax.bar(list(x), summary["SameWeekdayAvg"], w, color=WEEKDAY_COLOR, label="Same-weekday average (non-holiday)")
+    ax.bar([i + w for i in x], summary["SundayAvg"], w, color=SUNDAY_COLOR, label="Sunday average")
+    for i, r in summary.iterrows():
+        for xpos, val in ((i - w, r["LoginAttempts"]), (i, r["SameWeekdayAvg"]), (i + w, r["SundayAvg"])):
+            ax.text(xpos, val + 120, f"{val:,.0f}", ha="center", va="bottom", fontsize=8.5)
+    ax.set_xticks(list(x))
+    ax.set_xticklabels([f"{r['Holiday']}\n{r['Date']} ({r['DayOfWeek'][:3]})" for _, r in summary.iterrows()])
+    ax.set_ylabel("Login attempts")
+    ax.yaxis.set_major_formatter(matplotlib.ticker.StrMethodFormatter("{x:,.0f}"))
+    ax.set_ylim(0, max(summary["LoginAttempts"].max(), summary["SameWeekdayAvg"].max()) * 1.18)
+    ax.set_title("Holiday login attempts vs. baselines")
+    ax.legend(frameon=False, fontsize=8.5, loc="upper right", ncol=2)
+    for spine in ("top", "right"):
+        ax.spines[spine].set_visible(False)
+    fig.tight_layout()
+    CHART_DIR.mkdir(exist_ok=True)
+    chart_path = CHART_DIR / "holiday_logins_vs_baseline.png"
+    fig.savefig(chart_path, dpi=150)
+    plt.close(fig)
+
+    lines = [
+        "## Part 5 — Holidays",
+        "",
+        "- **Expectation:** the company is closed, so holiday logins should look like a closed day (the"
+        f" Sunday average, {sunday_avg:,.0f}) and far below a normal day of the same weekday.",
+        "- **Baselines:** average attempts on all non-holiday dates of the same weekday, and on all"
+        f" non-holiday Sundays, {calendar[0]:%Y-%m-%d} to {calendar[-1]:%Y-%m-%d}"
+        f" (full detail in `{out_path.name}`)",
+        "",
+        "| Holiday | Date | Attempts | Successful | Failed | Unique users | From US | Outside US"
+        " | Same-weekday avg | % of same-weekday avg | Sunday avg |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for _, r in summary.iterrows():
+        lines.append(
+            f"| {r['Holiday']} | {r['Date']} ({r['DayOfWeek'][:3]}) | {r['LoginAttempts']:,} | {r['Successful']:,}"
+            f" | {r['Failed']:,} | {r['UniqueUsers']:,} | {r['AttemptsFromUS']:,} | {r['AttemptsOutsideUS']:,}"
+            f" | {r['SameWeekdayAvg']:,.0f} | {r['PctOfSameWeekdayAvg']:.2f}% | {r['SundayAvg']:,.0f} |"
+        )
+    lines.append("")
+    if len(foreign):
+        lines += ["- **Outside-US attempts on holidays:**", ""]
+        detail = (
+            foreign.groupby(["Date", "Country", "UserName"])
+            .agg(Attempts=("LogEntry", "size"),
+                 Successful=("LoginSuccess", lambda s: int((s == "Success").sum())),
+                 IPs=("IPAddress", "nunique"), First=("LoginTime", "min"), Last=("LoginTime", "max"))
+            .reset_index().sort_values(["Attempts", "Date"], ascending=[False, True])
+        )
+        lines += [
+            "| Date | Country | UserName | Attempts | Successful | Distinct IPs | Time range |",
+            "|---|---|---|---:|---:|---:|---|",
+        ]
+        for _, r in detail.iterrows():
+            lines.append(
+                f"| {r['Date']:%Y-%m-%d} | {r['Country']} | {r['UserName']} | {r['Attempts']:,}"
+                f" | {r['Successful']:,} | {r['IPs']:,} | {r['First']}–{r['Last']} |"
+            )
+        lines.append("")
+    lines += [
+        f"![Holiday login attempts vs. baselines]({chart_path.relative_to(ROOT).as_posix()})",
+        "",
+    ]
+    return "\n".join(lines)
+
+
 def main():
     logins, employees = load_data()
     sections = [
@@ -411,6 +533,7 @@ def main():
         part3_inactive_accounts(logins, employees),
         part3_non_employee_logins(logins, employees),
         part4_missing_log_entries(logins),
+        part5_holidays(logins),
     ]
     FACTS_FILE.write_text("\n".join(sections))
 
