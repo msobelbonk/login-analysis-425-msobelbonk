@@ -673,6 +673,181 @@ def part6_travel_distance(logins):
     return "\n".join(lines)
 
 
+US_STATES = {
+    "Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado", "Connecticut", "Delaware",
+    "District of Columbia", "Florida", "Georgia", "Hawaii", "Idaho", "Illinois", "Indiana", "Iowa", "Kansas",
+    "Kentucky", "Louisiana", "Maine", "Maryland", "Massachusetts", "Michigan", "Minnesota", "Mississippi",
+    "Missouri", "Montana", "Nebraska", "Nevada", "New Hampshire", "New Jersey", "New Mexico", "New York",
+    "North Carolina", "North Dakota", "Ohio", "Oklahoma", "Oregon", "Pennsylvania", "Rhode Island",
+    "South Carolina", "South Dakota", "Tennessee", "Texas", "Utah", "Vermont", "Virginia", "Washington",
+    "West Virginia", "Wisconsin", "Wyoming",
+}
+SPIKE_MULTIPLE = 5  # a user-day with 5x+ that user's own median daily attempts
+SWITCH_MINUTES = 10  # success from a new IP within this many minutes of a failure
+
+
+def part7_own_exploration(logins):
+    """Part 7: own exploration — timing, per-user volume, failure/success sequences, location labels; chart."""
+    us = logins[logins["Country"] == "United States"].copy()
+    us["Hour"] = us["LoginTime"].str[:2].astype(int)
+    us["Failed"] = us["LoginSuccess"] == "Failure"
+
+    # 1. Timing (all attempts, then U.S. only).
+    hours_all = logins["LoginTime"].str[:2].astype(int)
+    overnight_all = int((hours_all < 4).sum())
+    early = logins[hours_all == 4]
+    early_countries = ", ".join(f"{c} ({n:,})" for c, n in early["Country"].value_counts().items()) or "none"
+    us_first_hour = int(us["Hour"].min())
+    fail_by_dow = (us.groupby(us["Date"].dt.day_name())["Failed"].mean() * 100).reindex(DAY_ORDER)
+    fail_by_hour = us.groupby("Hour")["Failed"].mean() * 100
+    fail_by_month = us.groupby(us["Date"].dt.strftime("%Y-%m"))["Failed"].mean() * 100
+
+    # 2. Volume vs. the user's own normal (U.S. only).
+    per_day = us.groupby(["UserName", "Date"]).agg(
+        Attempts=("LogEntry", "size"), IPs=("IPAddress", "nunique"), States=("State", "nunique"),
+        FirstHour=("Hour", "min"),
+    ).reset_index()
+    per_day["OwnMedian"] = per_day.groupby("UserName")["Attempts"].transform("median")
+    spikes = per_day[per_day["Attempts"] >= SPIKE_MULTIPLE * per_day["OwnMedian"]]
+    top_spikes = spikes.assign(Multiple=spikes["Attempts"] / spikes["OwnMedian"]).sort_values(
+        ["Multiple", "Attempts", "UserName"], ascending=[False, False, True]).head(5)
+
+    # 3. Failure/success sequences (all attempts, per user in time order).
+    seq = logins.assign(
+        Timestamp=pd.to_datetime(logins["Date"].dt.strftime("%Y-%m-%d") + " " + logins["LoginTime"]),
+        Failed=logins["LoginSuccess"] == "Failure",
+    ).sort_values(["UserName", "Timestamp", "LogEntry"])
+    g = seq.groupby("UserName")
+    prev_failed, prev_ip, prev_ts = g["Failed"].shift(), g["IPAddress"].shift(), g["Timestamp"].shift()
+    after_fail = (~seq["Failed"]) & (prev_failed == True)  # noqa: E712 (prev is object dtype with NaN)
+    ip_switch = after_fail & (seq["IPAddress"] != prev_ip)
+    quick_switch = ip_switch & ((seq["Timestamp"] - prev_ts).dt.total_seconds() < SWITCH_MINUTES * 60)
+    run_id = (seq["Failed"] != g["Failed"].shift()).cumsum()
+    runs = seq[seq["Failed"]].groupby(["UserName", run_id]).size()
+    longest_user, longest_n = runs.idxmax()[0], int(runs.max())
+    us_seq = seq["Country"] == "United States"
+    us_run_id = (seq.loc[us_seq, "Failed"] != seq[us_seq].groupby("UserName")["Failed"].shift()).cumsum()
+    us_runs = seq[us_seq & seq["Failed"]].groupby(["UserName", us_run_id]).size()
+    us_longest_user, us_longest_n = us_runs.idxmax()[0], int(us_runs.max())
+    ip_stats = logins.groupby("IPAddress").agg(
+        Country=("Country", "first"), AllFailed=("LoginSuccess", lambda s: bool((s == "Failure").all())))
+    us_all_fail_ips = int((ip_stats["AllFailed"] & (ip_stats["Country"] == "United States")).sum())
+
+    # 4. Location labels vs. coordinates (U.S. only).
+    non_state = us[~us["State"].isin(US_STATES)]
+    coords = us.groupby(["Latitude", "Longitude"]).agg(
+        Attempts=("LogEntry", "size"), Labels=("State", lambda s: sorted(set(s))))
+    multi = coords[coords["Labels"].apply(len) > 1]
+    whole = coords[(coords.index.get_level_values(0) % 1 == 0) & (coords.index.get_level_values(1) % 1 == 0)]
+    ip_multi_state = int((us.groupby("IPAddress")["State"].nunique() > 1).sum())
+    mismatch_rows = []
+    for (lat, lon), r in multi.iterrows():
+        at = us[(us["Latitude"] == lat) & (us["Longitude"] == lon)]
+        for label, grp in at.groupby("State"):
+            mismatch_rows.append((lat, lon, label, len(grp), grp["UserName"].nunique(),
+                                  ", ".join(sorted(grp["IPAddress"].unique()))))
+
+    # Chart: every distinct U.S. coordinate, sized by attempts; label problems highlighted.
+    fig, ax = plt.subplots(figsize=(10, 6))
+    ok = coords[(coords["Labels"].apply(len) == 1)
+                & ~coords.index.isin(whole.index)
+                & ~coords["Labels"].apply(lambda l: l[0] not in US_STATES)]
+    size = lambda n: 8 + 400 * np.sqrt(n / coords["Attempts"].max())  # noqa: E731
+    ax.scatter(ok.index.get_level_values(1), ok.index.get_level_values(0), s=size(ok["Attempts"]),
+               color="#B8C2CC", alpha=0.6, linewidths=0, label="Single, valid state label")
+    groups = [
+        (multi, "#C0392B", "Same coordinates, more than one state label"),
+        (coords[coords["Labels"].apply(lambda l: any(x not in US_STATES for x in l))], "#E67E22",
+         "Label is not a U.S. state (e.g. a city)"),
+        (whole, "#6C3483", "Whole-number coordinates (possible default)"),
+    ]
+    for frame, color, label in groups:
+        if len(frame):
+            ax.scatter(frame.index.get_level_values(1), frame.index.get_level_values(0),
+                       s=size(frame["Attempts"]), color=color, alpha=0.85, linewidths=0, label=label)
+            # One label per nearby cluster (coordinates within ~0.1 degree), so labels don't overlap.
+            clusters = frame.assign(
+                Lat=frame.index.get_level_values(0), Lon=frame.index.get_level_values(1),
+                Key=list(zip(frame.index.get_level_values(0).round(1), frame.index.get_level_values(1).round(1))),
+            ).groupby("Key").agg(Lat=("Lat", "mean"), Lon=("Lon", "mean"), Attempts=("Attempts", "sum"),
+                                 Labels=("Labels", lambda ls: sorted({x for l in ls for x in l})),
+                                 Points=("Attempts", "size"))
+            for _, r in clusters.iterrows():
+                pts = f", {r['Points']} points" if r["Points"] > 1 else ""
+                ax.annotate(" / ".join(r["Labels"]) + f" ({r['Attempts']:,} attempts{pts})", (r["Lon"], r["Lat"]),
+                            xytext=(8, -4), textcoords="offset points", fontsize=8, color=color)
+    ax.set_xlabel("Longitude")
+    ax.set_ylabel("Latitude")
+    ax.set_title("U.S. login locations: state labels vs. coordinates (size = attempts)")
+    ax.legend(frameon=False, fontsize=8.5, loc="lower left", markerscale=0.5)
+    for spine in ("top", "right"):
+        ax.spines[spine].set_visible(False)
+    fig.tight_layout()
+    CHART_DIR.mkdir(exist_ok=True)
+    chart_path = CHART_DIR / "location_label_check.png"
+    fig.savefig(chart_path, dpi=150)
+    plt.close(fig)
+
+    lines = [
+        "## Part 7 — Own exploration",
+        "",
+        "### 1. Timing",
+        "",
+        f"- Attempts between 00:00 and 03:59 (all countries): **{overnight_all:,}**",
+        f"- Attempts between 04:00 and 04:59: {len(early):,} — by country: {early_countries}",
+        f"- Earliest hour with any U.S. attempt: {us_first_hour:02d}:00",
+        f"- U.S. failure rate by weekday: " + ", ".join(f"{d[:3]} {v:.2f}%" for d, v in fail_by_dow.items()),
+        f"- U.S. failure rate by hour: {fail_by_hour.min():.1f}% to {fail_by_hour.max():.1f}%;"
+        f" by month: {fail_by_month.min():.2f}% to {fail_by_month.max():.2f}%",
+        "",
+        "### 2. Volume compared with each user's own normal (U.S.)",
+        "",
+        f"- User-days with at least {SPIKE_MULTIPLE}× that user's own median daily attempts:"
+        f" **{len(spikes):,}** of {len(per_day):,}, across {spikes['UserName'].nunique():,} users",
+        f"  - From a single IP address: {int((spikes['IPs'] == 1).sum()):,};"
+        f" from a single state: {int((spikes['States'] == 1).sum()):,};"
+        f" on Saturday/Sunday: {int(spikes['Date'].dt.dayofweek.ge(5).sum()):,}",
+        "",
+        "| UserName | Date | Attempts | Own median | Multiple | IPs | First hour |",
+        "|---|---|---:|---:|---:|---:|---:|",
+    ]
+    for _, r in top_spikes.iterrows():
+        lines.append(
+            f"| {r['UserName']} | {r['Date']:%Y-%m-%d} | {r['Attempts']:,} | {r['OwnMedian']:g}"
+            f" | {r['Attempts'] / r['OwnMedian']:.1f}× | {r['IPs']} | {r['FirstHour']:02d}:00 |"
+        )
+    lines += [
+        "",
+        "### 3. Failures and successes",
+        "",
+        f"- Successful attempts immediately after a failure (same user): {int(after_fail.sum()):,}",
+        f"  - From a different IP than the failure: {int(ip_switch.sum()):,};"
+        f" of those within {SWITCH_MINUTES} minutes: **{int(quick_switch.sum()):,}**",
+        f"- Longest run of consecutive failures: {longest_n:,} ({longest_user});"
+        f" using U.S. attempts only: {us_longest_n:,} ({us_longest_user})",
+        f"- U.S. IP addresses with only failed attempts: {us_all_fail_ips:,}",
+        "",
+        "### 4. Location labels vs. coordinates (U.S.)",
+        "",
+        f"- Distinct U.S. state labels used: {us['State'].nunique():,};"
+        f" labels that are not a U.S. state: "
+        + (", ".join(f"{s} ({n:,} attempts)" for s, n in non_state["State"].value_counts().items()) or "none"),
+        f"- Coordinates that carry more than one state label: **{len(multi):,}**;"
+        f" IP addresses with more than one state label: {ip_multi_state:,}",
+        "",
+        "| Latitude | Longitude | State label | Attempts | Users | IP addresses |",
+        "|---:|---:|---|---:|---:|---|",
+    ]
+    for lat, lon, label, n, users, ips in mismatch_rows:
+        lines.append(f"| {lat:.6f} | {lon:.6f} | {label} | {n:,} | {users:,} | {ips} |")
+    lines += [
+        "",
+        f"![U.S. login locations: state labels vs. coordinates]({chart_path.relative_to(ROOT).as_posix()})",
+        "",
+    ]
+    return "\n".join(lines)
+
+
 def main():
     logins, employees = load_data()
     sections = [
@@ -691,6 +866,7 @@ def main():
         part4_missing_log_entries(logins),
         part5_holidays(logins),
         part6_travel_distance(logins),
+        part7_own_exploration(logins),
     ]
     FACTS_FILE.write_text("\n".join(sections))
 
