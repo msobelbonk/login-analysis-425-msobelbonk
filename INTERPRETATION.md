@@ -6,7 +6,9 @@ This file is entirely yours — `bot.py` never reads or writes it. `FACTS.md`, t
 
 ## Part 2 — Logins by day of week
 
-[Does the day-of-week pattern make sense? Does the chart make anything easier to see than the numbers alone?]
+**Does the day-of-week pattern make sense?** Yes — it matches a normal Monday–Friday workweek. Monday through Friday are all similar (about 232,000–252,000 attempts each), Saturday drops to about 60,000 (roughly a quarter of a typical weekday), and Sunday is lowest at about 22,000. Weekends account for only about 6% of all 1,292,180 attempts. The small differences between weekdays are partly calendar-driven: the May 1–November 30, 2022 window has 31 Mondays, Tuesdays, Wednesdays, and Sundays but only 30 Thursdays, Fridays, and Saturdays, so per occurrence the weekdays are even closer (about 7,600–8,100 attempts per day). Monday is slightly lower per day than Tuesday, Wednesday, and Friday; three holidays in this window fall on Mondays (Memorial Day, July 4, Labor Day), which could explain it, but that has not been tested yet (Part 5). The counts alone don't tell us whether the weekend logins are routine work or something unusual.
+
+**Does the chart make anything easier to see than the numbers alone?** Yes. The chart shows the weekday/weekend split instantly — five tall bars of nearly equal height followed by a sharp drop on Saturday and an even smaller Sunday bar — whereas the table requires reading and comparing seven six-digit numbers. It also makes the proportions easy to judge (Saturday about a quarter of a weekday, Sunday a sliver) and shows that the weekday-to-weekday differences are minor compared with the weekend drop. The table is still better for exact values and for comparing close days such as Monday and Thursday.
 
 ## Part 3 — The failure-rate list
 
